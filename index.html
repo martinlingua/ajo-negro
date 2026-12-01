@@ -1639,10 +1639,10 @@ function saveCostoFijo(){
   if(editId){
     const fijo=S.costoFijos.find(f=>f.id===editId);
     if(fijo){
-      // Save history entry with old value and the month it applied to
+      // Save history entry with old value and the month the change was made
       if(m!==fijo.monto){
         if(!fijo.historial) fijo.historial=[];
-        fijo.historial.push({monto:fijo.monto,hasta:mesActual});
+        fijo.historial.push({monto:fijo.monto,hasta:todayYM()});
       }
       fijo.concepto=c;
       fijo.monto=m;
@@ -3278,7 +3278,7 @@ function diagBorrar(id){
 
 // ── SERVICE WORKER ───────────────────────────────────────────
 if('serviceWorker'in navigator){
-  const BUILD=1791367993;
+  const BUILD=1796128162;
   window.addEventListener('load',()=>{
     // Pass build timestamp to SW so it can name the cache uniquely per deploy
     navigator.serviceWorker.register('sw.js').then(reg=>{
