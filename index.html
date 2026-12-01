@@ -2287,10 +2287,14 @@ function balanceRefresh(){
   const margen=ingresos>0?((ganancia/ingresos)*100):0;
 
   // ── KPIs ──
+  const esMesAnterior = mesVal < todayYM();
+  const btnEditarFijo = esMesAnterior
+    ? '<button class="btn btn-outline btn-sm" style="margin-top:.4rem;font-size:.65rem;padding:.2rem .5rem;" onclick="editarCostoFijoMes(\'' + mesVal + '\')">Editar</button>'
+    : '';
   document.getElementById('balance-kpis').innerHTML=`
     <div class="stat"><div class="s-lbl">Ingresos</div><div class="s-val c-green">${fmtMoney(ingresos)}</div><div class="s-sub">ventas cobradas</div></div>
     <div class="stat"><div class="s-lbl">Costo variable</div><div class="s-val c-warn">${fmtMoney(costoVarVendido)}</div><div class="s-sub">de lo vendido</div></div>
-    <div class="stat"><div class="s-lbl">Costo fijo</div><div class="s-val c-red">${fmtMoney(costoFijoDeLoVendido)}</div><div class="s-sub">total del mes</div></div>
+    <div class="stat"><div class="s-lbl">Costo fijo</div><div class="s-val c-red">${fmtMoney(costoFijoDeLoVendido)}</div><div class="s-sub">total del mes</div>${btnEditarFijo}</div>
     ${costoComisiones>0?`<div class="stat"><div class="s-lbl">Comisiones</div><div class="s-val c-red">${fmtMoney(costoComisiones)}</div><div class="s-sub">canales</div></div>`:''}
     <div class="stat"><div class="s-lbl">Margen</div><div class="s-val ${margen>=0?'c-green':'c-red'}">${margen.toFixed(1)}%</div><div class="s-sub">neto</div></div>`;
 
@@ -2379,6 +2383,65 @@ function balanceRefresh(){
       +'<td class="'+(mg>=0?'td-green':'td-red')+'">'+mg.toFixed(1)+'%</td>'
       +'</tr>';
   }).join(''):'<tr><td colspan="6" style="text-align:center;padding:1.5rem;color:var(--muted);">Sin ventas cobradas</td></tr>';
+}
+
+function editarCostoFijoMes(mes){
+  // Muestra modal con cada costo fijo y su valor activo en ese mes para editar
+  const filas = S.costoFijos.map(f=>{
+    const hist=f.historial||[];
+    const afterMes=hist.filter(h=>h.hasta>mes).sort((a,b)=>a.hasta.localeCompare(b.hasta));
+    const valorActivo=afterMes.length?afterMes[0].monto:f.monto;
+    return {id:f.id, concepto:f.concepto, valor:valorActivo};
+  });
+  const html='<div style="padding:.5rem 0;display:flex;flex-direction:column;gap:.7rem;">'
+    +filas.map(f=>'<div style="display:flex;align-items:center;gap:.6rem;">'
+      +'<span style="flex:1;font-size:.82rem;">'+f.concepto+'</span>'
+      +'<input type="number" id="cfmes-'+f.id+'" value="'+f.valor+'" step="0.01" style="width:110px;padding:.3rem .5rem;border:1px solid var(--border);border-radius:6px;background:var(--bg2);color:var(--text);font-size:.82rem;">'
+      +'</div>').join('')
+    +'</div>';
+  if(!confirm('Editar costos fijos para '+fmtMes(mes)+'?\n\nSe abrira un cuadro de edicion.'))return;
+  // Usamos prompt por simplicidad — mejor solucion: modal dedicado
+  // En su lugar construimos un modal dinamico
+  let modal=document.getElementById('modal-cf-mes');
+  if(!modal){
+    modal=document.createElement('div');
+    modal.className='modal-overlay';
+    modal.id='modal-cf-mes';
+    modal.innerHTML='<div class="modal-box"><div class="modal-title" id="cfmes-title"></div><div id="cfmes-body"></div><div class="btn-row" style="margin-top:1rem;"><button class="btn btn-gold btn-full" id="cfmes-save">Guardar</button><button class="btn btn-outline" onclick="closeModal(\'modal-cf-mes\')">Cancelar</button></div></div>';
+    document.body.appendChild(modal);
+  }
+  document.getElementById('cfmes-title').textContent='COSTO FIJO — '+fmtMes(mes).toUpperCase();
+  document.getElementById('cfmes-body').innerHTML=html;
+  document.getElementById('cfmes-save').onclick=function(){
+    filas.forEach(f=>{
+      const inp=document.getElementById('cfmes-'+f.id);
+      if(!inp)return;
+      const nuevoValor=parseFloat(inp.value);
+      if(isNaN(nuevoValor))return;
+      const fijo=S.costoFijos.find(x=>x.id===f.id);
+      if(!fijo)return;
+      if(nuevoValor===f.valor)return; // sin cambios
+      // Ajustar historial para que ese mes tenga el valor correcto
+      const hist=fijo.historial||[];
+      // Buscar si ya hay una entrada hasta > mes (la que usamos como valor activo)
+      const idx=hist.findIndex(h=>h.hasta>mes&&h.hasta===hist.filter(h2=>h2.hasta>mes).sort((a,b)=>a.hasta.localeCompare(b.hasta))[0]?.hasta);
+      if(idx>=0){
+        // Reemplazar ese monto
+        fijo.historial[idx].monto=nuevoValor;
+      } else {
+        // No habia historial para ese mes — agregar entrada
+        // Necesitamos que hasta sea el mes SIGUIENTE al que editamos
+        const [y,m]=mes.split('-').map(Number);
+        const nextMes=m===12?(y+1)+'-01':(y)+'-'+(m+1<10?'0'+(m+1):(m+1));
+        if(!fijo.historial)fijo.historial=[];
+        fijo.historial.push({monto:nuevoValor,hasta:nextMes});
+        // El valor actual de fijo.monto queda para meses posteriores a nextMes
+      }
+    });
+    saveS();closeModal('modal-cf-mes');balanceRefresh();
+    toast('Costos fijos actualizados para '+fmtMes(mes));
+  };
+  openModal('modal-cf-mes');
 }
 
 function balanceExport(){
@@ -3278,7 +3341,7 @@ function diagBorrar(id){
 
 // ── SERVICE WORKER ───────────────────────────────────────────
 if('serviceWorker'in navigator){
-  const BUILD=1796128162;
+  const BUILD=1796137585;
   window.addEventListener('load',()=>{
     // Pass build timestamp to SW so it can name the cache uniquely per deploy
     navigator.serviceWorker.register('sw.js').then(reg=>{
