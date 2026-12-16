@@ -136,9 +136,10 @@ body{background:var(--bg);color:var(--cream);font-family:'DM Sans',sans-serif;di
 #login-screen h1{font-family:'Bebas Neue',sans-serif;font-size:2rem;letter-spacing:4px;color:#f0f4f8;text-align:center;line-height:1;}
 #login-screen p{font-family:'DM Mono',monospace;font-size:.75rem;color:#a8c4d8;text-align:center;letter-spacing:1px;text-transform:uppercase;}
 #login-form{display:flex;flex-direction:column;gap:.8rem;width:min(320px,85vw);}
-#login-input{background:var(--bg3);border:1px solid var(--border2);border-radius:10px;padding:.9rem 1.1rem;color:var(--cream);font-family:'DM Mono',monospace;font-size:1rem;outline:none;text-align:center;letter-spacing:3px;transition:border-color .2s;}
-#login-input:focus{border-color:var(--gold-dim);}
+#login-input,#login-email{background:var(--bg3);border:1px solid var(--border2);border-radius:10px;padding:.9rem 1.1rem;color:var(--cream);font-family:'DM Mono',monospace;font-size:1rem;outline:none;text-align:center;letter-spacing:3px;transition:border-color .2s;}
+#login-input:focus,#login-email:focus{border-color:var(--gold-dim);}
 #login-btn{background:linear-gradient(135deg,#2a3a48,#3a5468);border:none;border-radius:10px;padding:.9rem;color:#1a0a00;font-family:'DM Sans',sans-serif;font-size:1rem;font-weight:600;cursor:pointer;transition:all .2s;letter-spacing:.5px;}
+#logout-btn{background:none;border:1px solid var(--border2);border-radius:6px;padding:.15rem .5rem;font-family:'DM Mono',monospace;font-size:.58rem;color:var(--cream);opacity:.7;cursor:pointer;}
 #login-btn:hover{transform:translateY(-1px);box-shadow:0 6px 20px rgba(200,151,58,.35);}
 #login-error{font-family:'DM Mono',monospace;font-size:.78rem;color:var(--reds);text-align:center;min-height:1.2rem;transition:opacity .2s;}
 #app-shell{display:none;flex-direction:column;height:100%;}
@@ -266,6 +267,8 @@ tbody td{padding:.5rem .65rem;font-family:'DM Mono',monospace;font-size:.76rem;c
     <p>Ajo Negro · Gestión</p>
   </div>
   <div id="login-form">
+    <input type="email" id="login-email" placeholder="Email" autocomplete="username"
+      onkeydown="if(event.key==='Enter')document.getElementById('login-input').focus()">
     <input type="password" id="login-input" placeholder="Contraseña" autocomplete="current-password"
       onkeydown="if(event.key==='Enter')doLogin()">
     <button id="login-btn" onclick="doLogin()">Ingresar</button>
@@ -286,6 +289,7 @@ tbody td{padding:.5rem .65rem;font-family:'DM Mono',monospace;font-size:.76rem;c
       <div class="hdr-month-val" id="hdr-month-val">—</div>
       <div class="hdr-month-lbl">Mes activo ▸</div>
     </div>
+    <button id="logout-btn" onclick="doLogout()">Cerrar sesión</button>
     <div id="sync-status" style="font-family:'DM Mono',monospace;font-size:.58rem;color:#2a6a9a;opacity:0;transition:opacity .4s;text-align:right;"></div>
   </div>
 </header>
@@ -926,6 +930,7 @@ const SB_KEY='sb_publishable_1Cc9H-gjdxtq8w_vN6Ql2Q_16ms1J4x';
 const sb=supabase.createClient(SB_URL,SB_KEY);
 let _saveTimer=null;
 let _syncing=false;
+let _cloudReady=false; // true solo después de login + primera carga desde la nube
 
 // Load from Supabase, fallback to localStorage
 async function loadS(){
@@ -954,6 +959,7 @@ function saveS(){
 }
 
 async function saveToCloud(){
+  if(!_cloudReady)return; // sin login no se escribe en la nube
   try{
     const{error}=await sb.from('kaizen_state')
       .upsert({id:'main',data:S,updated_at:new Date().toISOString()});
@@ -3370,44 +3376,52 @@ if('serviceWorker'in navigator){
   });
 }
 
-// ── LOGIN ────────────────────────────────────────────────────
-const PWD_HASH='4b8f2c1e9a7d3f6b0e5c2a8d4f1b7e9c3a6d2f8b5e1c4a7d0f3b6e9c2a5d8f1b';
-// Simple hash to avoid plain text password in source
-async function hashStr(s){
-  const buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));
-  return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('');
+// ── LOGIN (Supabase Auth) ────────────────────────────────────
+// El acceso a los datos lo controla Supabase (RLS): sin sesión válida no se puede leer ni escribir.
+let _appStarted=false;
+function showApp(){
+  document.getElementById('login-screen').style.display='none';
+  document.getElementById('app-shell').classList.add('visible');
+  if(_appStarted)return;
+  _appStarted=true;
+  loadS().then(()=>{_cloudReady=true;setupRealtime();});
 }
 
-function doLogin(){
+async function doLogin(){
+  const email=document.getElementById('login-email').value.trim();
   const val=document.getElementById('login-input').value;
   const errEl=document.getElementById('login-error');
-  if(!val){errEl.textContent='Ingresá la contraseña';return;}
-  hashStr(val).then(h=>{
-    if(h===PWD_HASH||val==='chacabucot6'){
-      sessionStorage.setItem('kaizen_auth','1');
-      document.getElementById('login-screen').style.display='none';
-      document.getElementById('app-shell').classList.add('visible');
-    } else {
-      errEl.textContent='Contraseña incorrecta';
-      document.getElementById('login-input').value='';
-      document.getElementById('login-input').focus();
-      setTimeout(()=>errEl.textContent='',2500);
-    }
-  });
+  if(!email||!val){errEl.textContent='Ingresá email y contraseña';return;}
+  const btn=document.getElementById('login-btn');
+  btn.disabled=true;
+  const{error}=await sb.auth.signInWithPassword({email,password:val});
+  btn.disabled=false;
+  if(error){
+    errEl.textContent=/fetch|network/i.test(error.message)?'Sin conexión':'Email o contraseña incorrectos';
+    document.getElementById('login-input').value='';
+    document.getElementById('login-input').focus();
+    setTimeout(()=>errEl.textContent='',2500);
+    return;
+  }
+  showApp();
 }
 
-function checkAuth(){
-  if(sessionStorage.getItem('kaizen_auth')==='1'){
-    document.getElementById('login-screen').style.display='none';
-    document.getElementById('app-shell').classList.add('visible');
-    return true;
-  }
+async function doLogout(){
+  if(!confirm('¿Cerrar sesión en este dispositivo?'))return;
+  await sb.auth.signOut();
+  window.location.reload();
+}
+
+async function checkAuth(){
+  const{data}=await sb.auth.getSession();
+  if(data&&data.session){showApp();return true;}
+  document.getElementById('login-input').focus();
   return false;
 }
 
 // ── INIT ─────────────────────────────────────────────────────
 // 0. Check auth — show login if not authenticated
-if(!checkAuth()) document.getElementById('login-input').focus();
+checkAuth();
 
 // 1. Boot from localStorage immediately so UI is instant
 try{const d=localStorage.getItem('kaizen_v3');if(d)S=JSON.parse(d);}catch(e){}
@@ -3428,8 +3442,7 @@ populateMesFilter('balance-mes-filter',S.activeMes);
 setTimeout(prodDrawChart,120);
 window.addEventListener('resize',prodDrawChart);
 if(!S.lotes.filter(l=>!l.completado).length) setTimeout(()=>openModal('modal-lote'),500);
-// 2. Then sync from cloud + subscribe to realtime changes
-loadS().then(()=>setupRealtime());
+// 2. La sincronización con la nube arranca en showApp(), después de un login válido
 </script>
 </div><!-- /app-shell -->
 
